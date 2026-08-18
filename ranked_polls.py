@@ -8,8 +8,11 @@ from discord.ui import Button, View, Modal, Select
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 import asyncio
+import logging
 import uuid
 from modrole import mod_only, owner_only, server_owner_only, get_mod_roles_for_server
+
+log = logging.getLogger('commands')
 
 class RankAssignmentSelect(Select):
     """Select menu for assigning ranks to poll options"""
@@ -753,6 +756,11 @@ class RankedChoicePolls(commands.Cog):
 
     @poll_command.error
     async def poll_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        log.error(
+            "/poll failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
         if isinstance(error, app_commands.CommandInvokeError):
             await interaction.response.send_message(
                 "❌ An error occurred while executing the poll command.",
@@ -960,6 +968,11 @@ class RankedChoicePolls(commands.Cog):
     
     @poll_close.error
     async def poll_close_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        log.error(
+            "/close failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
         if isinstance(error, app_commands.CheckFailure):
             await interaction.response.send_message("❌ You don't have permission to close polls.", ephemeral=True)
         else:
@@ -994,6 +1007,11 @@ class RankedChoicePolls(commands.Cog):
     
     @poll_delete.error
     async def poll_delete_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        log.error(
+            "/delete failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
         if isinstance(error, app_commands.CheckFailure):
             await interaction.response.send_message("❌ You don't have permission to delete polls.", ephemeral=True)
         else:
