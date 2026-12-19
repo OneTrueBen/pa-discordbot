@@ -8,8 +8,11 @@ from discord.ui import Button, View, Modal, Select
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 import asyncio
+import logging
 import uuid
 from modrole import mod_only, owner_only, server_owner_only, get_mod_roles_for_server
+
+log = logging.getLogger('commands')
 
 class RankAssignmentSelect(Select):
     """Select menu for assigning ranks to poll options"""
@@ -733,12 +736,20 @@ class RankedChoicePolls(commands.Cog):
                 if message:
                     await message.edit(content="⏹️ This poll has been closed", view=None, embed=embed)
                     return
-        except:
-            pass
+        except Exception:
+            log.exception("Could not edit poll message %s in channel %s", poll['message_id'], poll['channel_id'])
         
         # If we can't find the original message, send results to the channel
         if channel:
-            await channel.send(content="⏹️ Poll results:", embed=embed)
+            try:
+                await channel.send(content="⏹️ Poll results:", embed=embed)
+            except discord.Forbidden:
+                log.error(
+                    "Poll %s closed but bot lacks Send Messages/View Channel in channel %s; results not posted",
+                    poll_id, poll['channel_id']
+                )
+            except Exception:
+                log.exception("Failed to send poll results for %s", poll_id)
     
     async def _schedule_poll_closure(self, poll_id: str, duration: int):
         """Schedule a poll to close after the specified duration"""
@@ -753,6 +764,11 @@ class RankedChoicePolls(commands.Cog):
 
     @poll_command.error
     async def poll_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        log.error(
+            "/poll failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
         if isinstance(error, app_commands.CommandInvokeError):
             await interaction.response.send_message(
                 "❌ An error occurred while executing the poll command.",
@@ -768,6 +784,27 @@ class RankedChoicePolls(commands.Cog):
     )
     async def poll_create(self, interaction: discord.Interaction, title: str, options: str, description: Optional[str] = None, duration: Optional[int] = None):
         await interaction.response.defer()
+        
+        # Refuse to create polls in channels where the bot can't manage its own
+        # messages later (close/edit) — interaction webhooks bypass these checks,
+        # so this must be checked explicitly.
+        me = interaction.guild.me if interaction.guild else None
+        if me and interaction.channel:
+            perms = interaction.channel.permissions_for(me)
+            missing = [
+                name for name, ok in (
+                    ("View Channel", perms.view_channel),
+                    ("Send Messages", perms.send_messages),
+                    ("Embed Links", perms.embed_links),
+                    ("Read Message History", perms.read_message_history),
+                ) if not ok
+            ]
+            if missing:
+                await interaction.followup.send(
+                    f"❌ Cannot create a poll here: the bot is missing channel permissions: {', '.join(missing)}.",
+                    ephemeral=True
+                )
+                return
         
         # Validate inputs
         if len(title) > 100:
@@ -960,10 +997,19 @@ class RankedChoicePolls(commands.Cog):
     
     @poll_close.error
     async def poll_close_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
-        if isinstance(error, app_commands.CheckFailure):
-            await interaction.response.send_message("❌ You don't have permission to close polls.", ephemeral=True)
-        else:
-            await interaction.response.send_message(f"❌ An error occurred: {str(error)}", ephemeral=True)
+        log.error(
+            "/close failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
+        # interaction was deferred in poll_close, so we must use followup
+        try:
+            if isinstance(error, app_commands.CheckFailure):
+                await interaction.followup.send("❌ You don't have permission to close polls.", ephemeral=True)
+            else:
+                await interaction.followup.send(f"❌ An error occurred: {str(error)}", ephemeral=True)
+        except discord.InteractionResponded:
+            pass
     
     @app_commands.command(name="delete", description="Delete a poll")
     @app_commands.describe(poll_id="ID of the poll to delete")
@@ -994,6 +1040,11 @@ class RankedChoicePolls(commands.Cog):
     
     @poll_delete.error
     async def poll_delete_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        log.error(
+            "/delete failed for %s (%s) in guild %s channel %s",
+            interaction.user, interaction.user.id, interaction.guild_id, interaction.channel_id,
+            exc_info=error
+        )
         if isinstance(error, app_commands.CheckFailure):
             await interaction.response.send_message("❌ You don't have permission to delete polls.", ephemeral=True)
         else:
